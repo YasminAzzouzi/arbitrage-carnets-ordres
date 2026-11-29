@@ -1,0 +1,118 @@
+# Configuration du moniteur d’arbitrage. Les options CLI priment sur ce fichier.
+# Ajoutez BTC/JPY ou ETH/JPY à --pairs pour inclure les carnets japonais.
+# La rubrique fx règle la conversion entre devises de cotation.
+
+exchanges:
+  binance:
+    enabled: true
+    maker_fee_bps: 10
+    taker_fee_bps: 10
+    rate_limit_per_sec: 10
+  kraken:
+    enabled: true
+    maker_fee_bps: 16
+    taker_fee_bps: 26
+    rate_limit_per_sec: 1
+  bybit:
+    enabled: true
+    maker_fee_bps: 10
+    taker_fee_bps: 10
+    rate_limit_per_sec: 5
+  okx:
+    enabled: true
+    maker_fee_bps: 8
+    taker_fee_bps: 10
+    rate_limit_per_sec: 10
+  kucoin:
+    enabled: true
+    maker_fee_bps: 10
+    taker_fee_bps: 10
+    rate_limit_per_sec: 8
+  gate:
+    enabled: true
+    maker_fee_bps: 16
+    taker_fee_bps: 20
+    rate_limit_per_sec: 8
+  # Frais indicatifs. Vérifiez le barème applicable à votre compte.
+  bitflyer:
+    enabled: true
+    maker_fee_bps: 12
+    taker_fee_bps: 12
+    rate_limit_per_sec: 1.5
+  bitbank:
+    enabled: true
+    maker_fee_bps: 12
+    taker_fee_bps: 12
+    rate_limit_per_sec: 5
+  coincheck:
+    enabled: true
+    maker_fee_bps: 15
+    taker_fee_bps: 25
+    rate_limit_per_sec: 1.5
+
+# Intervalle entre deux collectes, en secondes.
+poll_interval: 2.0
+
+# Montant par défaut utilisé pour parcourir le carnet, dans la devise de cotation.
+default_volume_quote: 1000
+
+# Écart net minimal en points de base pour signaler une opportunité.
+min_spread_bps: 5.0
+
+# Nombre de niveaux demandés à chaque plateforme, par côté du carnet.
+depth_levels: 50
+
+# Âge maximal d’un instantané en millisecondes.
+max_snapshot_age_ms: 5000
+
+# Chemin de la base SQLite contenant les opportunités.
+db_path: data/session.db
+
+# Filtre fondé sur la médiane glissante des écarts nets.
+# Une valeur atypique doit être confirmée lors de plusieurs collectes consécutives.
+spike_filter:
+  window: 20
+  deviation_bps: 25
+  confirmations: 2
+
+# Paires des circuits triangulaires, évaluées sur chaque plateforme.
+triangular_triplets:
+  - [BTC/USDT, ETH/BTC, ETH/USDT]
+
+# Taux de change implicite dérivé des cours d’un même actif dans deux devises.
+# Les circuits entre devises sont suspendus lorsque le taux est ancien ou atypique.
+fx:
+  reference_base: BTC
+  smoothing_window: 5
+  sanity_band_bps: 200
+  conversion_haircut_bps: 25
+  max_age_ms: 5000
+
+# Paramètres des modes de simulation, de test et de production.
+trading:
+  # Mode par défaut en l’absence de l’option --mode.
+  mode: monitor
+
+  # Soldes virtuels de départ dans la devise de cotation de chaque plateforme.
+  starting_balances:
+    binance: 1000
+    kraken: 1000
+    bybit: 1000
+    okx: 1000
+    kucoin: 1000
+    gate: 1000
+    bitflyer: 150000
+    bitbank: 150000
+    coincheck: 150000
+
+  # Plafonds de risque dans la devise de cotation ou en points de base.
+  # La limite de perte réalisée suspend les opérations pour la session.
+  max_trade_quote: 100
+  max_exposure_quote: 500
+  daily_loss_limit_quote: 50
+  min_act_spread_bps: 5.0
+
+  # Ordres LIMIT IOC au VWAP avec marge de prix en test et en production.
+  # L’option market_orders: true autorise les ordres au marché.
+  market_orders: false
+  price_buffer_bps: 5.0
