@@ -23,6 +23,7 @@ from connectors.base import BaseConnector, ConnectorError
 from connectors.binance import BinanceConnector
 from connectors.bitbank import BitbankConnector
 from connectors.bitflyer import BitflyerConnector
+from connectors.bitmart import BitmartConnector
 from connectors.bybit import BybitConnector
 from connectors.coincheck import CoincheckConnector
 from connectors.gate import GateConnector
@@ -32,6 +33,7 @@ from connectors.okx import OkxConnector
 from core.models import ArbitrageOpportunity, FeeSchedule, OrderBookSnapshot, RouteType
 from engine.detector import SpreadDetector
 from engine.fx import COMMON_QUOTE, ImpliedFxCross, quote_of
+from engine.metals import METAL_MARKETS, METAL_TOKENS_PER_OUNCE
 from execution.base import BaseExecutor, ExecutionReport, build_intent
 from execution.live_executor import LiveExecutor, load_credentials
 from execution.paper_executor import PaperExecutor
@@ -50,6 +52,12 @@ BUILTIN_DEFAULTS: dict[str, Any] = {
     "spike_filter": {"window": 20, "deviation_bps": 25.0, "confirmations": 2},
     "triangular_triplets": [["BTC/USDT", "ETH/BTC", "ETH/USDT"]],
     "exchanges": {
+        "bitmart": {
+            "enabled": False,
+            "maker_fee_bps": 10.0,
+            "taker_fee_bps": 10.0,
+            "rate_limit_per_sec": 5.0,
+        },
         "binance": {
             "enabled": True,
             "maker_fee_bps": 10.0,
@@ -136,6 +144,7 @@ CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "gate": GateConnector,
     "bitflyer": BitflyerConnector,
     "bitbank": BitbankConnector,
+    "bitmart": BitmartConnector,
     "coincheck": CoincheckConnector,
 }
 
@@ -175,6 +184,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--pairs",
         default="BTC/USDT,ETH/USDT",
         help="comma-separated canonical pairs, e.g. BTC/USDT,ETH/USDT",
+    )
+    parser.add_argument(
+        "--metals", action="store_true", help="ajouter le suivi de l’or et de l’argent tokenisés"
     )
     parser.add_argument(
         "--volume",
@@ -411,14 +423,27 @@ def mirror_live_fill(portfolio: Portfolio, report: ExecutionReport) -> None:
 async def fetch_all(
     connectors: dict[str, BaseConnector],
     pairs: list[str],
+    additional_markets: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[tuple[str, str], OrderBookSnapshot]:
     snaps: dict[tuple[str, str], OrderBookSnapshot] = {}
     requests = [
         (connector, pair)
-        for connector in connectors.values()
+        for name, connector in connectors.items()
         for pair in pairs
         if connector.supports_quote(pair.split("/")[1])
+        and (not additional_markets or name != "bitmart")
     ]
+    if additional_markets:
+        requests = list(
+            dict.fromkeys(
+                requests
+                + [
+                    (connector, pair)
+                    for name, connector in connectors.items()
+                    for pair in additional_markets.get(name, ())
+                ]
+            )
+        )
     results = await asyncio.gather(
         *(c.fetch_orderbook(pair) for c, pair in requests),
         return_exceptions=True,
@@ -467,6 +492,7 @@ def _summary_panel(
 
 
 async def run(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    metals = getattr(args, "metals", False)
     pairs = [p.strip() for p in args.pairs.split(",") if p.strip()]
     volume = Decimal(str(args.volume if args.volume is not None else cfg["default_volume_quote"]))
     min_spread = float(args.min_spread if args.min_spread is not None else cfg["min_spread_bps"])
@@ -481,6 +507,8 @@ async def run(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
         requested = [e.strip() for e in args.exchanges.split(",")]
     else:
         requested = enabled_exchanges(cfg)
+        if metals and "bitmart" not in requested:
+            requested.append("bitmart")
     enabled = [e for e in requested if e in CONNECTOR_CLASSES]
     if not enabled:
         console.print("[red]no enabled exchanges; check --exchanges / config[/red]")
@@ -563,6 +591,8 @@ async def run(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
         interval=interval,
         db_path=db_path,
         fx=fx,
+        show_metals=metals,
+        max_snapshot_age_ms=float(cfg["max_snapshot_age_ms"]),
     )
     trading_panel = TradingPanel()
 
@@ -571,7 +601,7 @@ async def run(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
     try:
         while duration == 0 or time.monotonic() - started < duration:
             tick_started = time.monotonic()
-            snaps = await fetch_all(connectors, pairs)
+            snaps = await fetch_all(connectors, pairs, METAL_MARKETS if metals else None)
             fx_states = fx.update(snaps)
             opps = detector.evaluate_tick(snaps, volume, fees, triplets)
             for opp in opps:
@@ -579,8 +609,20 @@ async def run(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
             reports: list[ExecutionReport] = []
             if trading and executor is not None and risk is not None and portfolio is not None:
                 executor.books = snaps
+                eligible = (
+                    [
+                        opp
+                        for opp in opps
+                        if opp.pair in pairs
+                        and (opp.sell_pair or opp.pair) in pairs
+                        and opp.pair.split("/")[0] not in METAL_TOKENS_PER_OUNCE
+                        and "bitmart" not in (opp.buy_exchange, opp.sell_exchange)
+                    ]
+                    if metals
+                    else opps
+                )
                 reports = await execute_opportunities(
-                    opps, snaps, executor, risk, portfolio, trade_logger
+                    eligible, snaps, executor, risk, portfolio, trade_logger
                 )
             mids = {
                 key: snap.mid_price for key, snap in snaps.items() if snap.mid_price is not None

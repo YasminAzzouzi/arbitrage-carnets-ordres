@@ -15,6 +15,7 @@ from rich.text import Text
 from connectors.base import BaseConnector
 from core.models import ArbitrageOpportunity, OrderBookSnapshot
 from engine.fx import ImpliedFxCross
+from engine.metals import METAL_TOKENS_PER_OUNCE, ounce_ratios
 
 
 def fmt_quote(v: float) -> str:
@@ -43,6 +44,8 @@ class Dashboard:
         interval: float,
         db_path: str,
         fx: ImpliedFxCross | None = None,
+        show_metals: bool = False,
+        max_snapshot_age_ms: float = 5000,
     ) -> None:
         self.connectors = connectors
         self.pairs = pairs
@@ -51,6 +54,8 @@ class Dashboard:
         self.interval = interval
         self.db_path = db_path
         self.fx = fx
+        self.show_metals = show_metals
+        self.max_snapshot_age_ms = max_snapshot_age_ms
         self._started = time.monotonic()
         self._last_opps: list[ArbitrageOpportunity] = []
         self._last_snaps: dict[tuple[str, str], OrderBookSnapshot] = {}
@@ -192,8 +197,36 @@ class Dashboard:
                 )
         return lines
 
+    def _metals_tables(self) -> list[RenderableType]:
+        books = Table("Marché", "Paire", "Achat", "Vente", "Profondeur achat / vente")
+        books.title = "Or et argent tokenisés"
+        fresh = []
+        for (_, pair), book in sorted(self._last_snaps.items()):
+            if pair.split("/")[0] not in METAL_TOKENS_PER_OUNCE:
+                continue
+            ask, bid = book.top_ask, book.top_bid
+            if ask is None or bid is None or book.age_ms > self.max_snapshot_age_ms:
+                continue
+            fresh.append(book)
+            books.add_row(
+                book.exchange,
+                pair,
+                f"{ask:.6f}",
+                f"{bid:.6f}",
+                f"{book.ask_liquidity_quote():.2f} / {book.bid_liquidity_quote():.2f}",
+            )
+        if not fresh:
+            books.add_row("Aucun carnet de métaux récent disponible")
+        ratios = Table("Argent / or", "Devise commune", "Ratio par once troy")
+        ratios.title = "Ratios indicatifs aux prix médians"
+        for silver, gold, quote, ratio in ounce_ratios(fresh):
+            ratios.add_row(f"{silver}/{gold}", quote, f"{ratio:.8f}")
+        return [books, ratios] if ratios.row_count else [books]
+
     def render(self, trading: RenderableType | None = None) -> RenderableType:
         parts: list[RenderableType] = [self._header(), self._routes_table()]
+        if self.show_metals:
+            parts.extend(self._metals_tables())
         if trading is not None:
             parts.append(trading)
         parts.extend(self._status_lines())

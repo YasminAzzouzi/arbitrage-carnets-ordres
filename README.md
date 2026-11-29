@@ -52,6 +52,41 @@ Ajoutez `BTC/JPY` ou `ETH/JPY` à `--pairs` pour inclure les carnets japonais.
 
 Les options de la ligne de commande priment sur [config.yaml](config.yaml), qui prime sur les valeurs intégrées.
 
+## Or et argent tokenisés
+
+L’option `--metals` ajoute les carnets de métaux aux paires habituelles.
+Elle affiche le meilleur prix d’achat et de vente, la profondeur de chaque
+côté du carnet et les écarts interplateformes pour un même jeton.
+
+```sh
+python main.py --metals --mode monitor --duration 30
+```
+
+| Plateforme | Carnets interrogés |
+|---|---|
+| Binance | PAXG/USDT |
+| Gate.io | PAXG/USDT, XAUT/USDT |
+| Bybit | XAUT/USDT |
+| Kraken | PAXG/USD, XAUT/USD, XAUT/USDT |
+| BitMart | PAXG/USDT, XAUT/USDT, KAU/USDT, KAG/USDT |
+
+Les cotations dépendent de l’accessibilité des API et des carnets retournés.
+Le carnet BTC/USD de Kraken sert au calcul du taux USD/USDT implicite
+lorsqu’un carnet BTC/USDT est aussi disponible. Les frais BitMart sont
+indicatifs. Une paire présente sur une seule plateforme apparaît dans le
+tableau des carnets sans produire de route interplateformes.
+
+Les ratios argent/or sont indicatifs et utilisent les milieux des carnets
+dans la même devise. La comparaison s’effectue par once troy. Un KAU
+représente un gramme, soit environ 31,1035 KAU par once. Chaque jeton reste
+distinct dans les calculs d’arbitrage. Les paires de métaux de ce mode servent
+à la surveillance et sont exclues de l’exécution d’ordres.
+
+Le suivi d’EXAG exige un accès au carnet Temple. L’API de profondeur de Temple
+demande une clé. Cette option ne se connecte pas à cette API, à des places
+privées ou à un indice spot mondial. Le ratio argent/or calculé à partir de
+deux carnets ne représente pas une paire directement négociable.
+
 ## Architecture
 
 | Module | Responsabilité |
