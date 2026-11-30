@@ -1,5 +1,17 @@
 # Journal des modifications
 
+## Non publié
+
+### Ajouts
+
+- Mode `--metals` pour suivre les carnets d’ordres de l’or et de l’argent tokenisés.
+- Connecteur public BitMart pour les carnets PAXG, XAUT, KAU et KAG.
+- Tableau des prix et de la profondeur des carnets de métaux, avec ratios indicatifs argent/or par once troy.
+
+### Documentation
+
+- Schéma d’architecture, déroulement d’un cycle de collecte et tableau des paramètres dans le README.
+
 ## 1.3.0 — 16 novembre 2026
 
 - Ajout des carnets USDT d’OKX, KuCoin et Gate.io et des carnets JPY de bitFlyer, bitbank et Coincheck.
