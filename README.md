@@ -47,6 +47,7 @@ Ajoutez `BTC/JPY` ou `ETH/JPY` à `--pairs` pour inclure les carnets japonais.
 | `--duration` | `0` | Durée en secondes. Avec `0`, arrêt par Ctrl+C |
 | `--config` | `config.yaml` | Chemin du fichier de configuration |
 | `--exchanges` | Plateformes activées | Sous-ensemble, par exemple `binance,bybit` |
+| `--metals` | Désactivé | Ajoute les carnets de métaux et les ratios argent/or |
 | `--mode` | `monitor` | Sélection du mode d’exécution |
 | `--ack-live-risk` | Désactivé | Confirmation requise en production |
 
@@ -89,12 +90,51 @@ deux carnets ne représente pas une paire directement négociable.
 
 ## Architecture
 
+```text
+                      +---------------------------------------+
+                      | main.py                               |
+                      | CLI, config.yaml et boucle asyncio    |
+                      +-------------------+-------------------+
+                                          |
+                                 Collecte parallèle
+                                          v
+                      +---------------------------------------+
+                      | connectors/                           |
+                      | Binance, Bybit, Gate.io, Kraken,      |
+                      | BitMart et autres API REST publiques  |
+                      +-------------------+-------------------+
+                                          |
+                                          v
+                      +---------------------------------------+
+                      | core/models.py                        |
+                      | Instantanés validés, carnets triés    |
+                      +-------------------+-------------------+
+                                          |
+                      +-------------------+-------------------+
+                      v                                       v
+ +-----------------------------------------+    +------------------------------+
+ | engine/fx.py, detector.py et             |    | engine/metals.py             |
+ | vwap_calculator.py                      |    | Ratio argent/or par once     |
+ | Conversion, VWAP, écarts et fraîcheur    |    | dans une devise commune      |
+ +-------------------+---------------------+    +-------------+----------------+
+                     |                                        |
+     +---------------+---------------------+                  |
+     v               v                     v                  v
+ +-----------+  +--------------+       +---------------------------------------+
+ | storage/  |  | execution/   |       | cli/dashboard.py et trading_panel.py  |
+ | SQLite,   |  | Risque et    |       | Carnets, écarts et ratios             |
+ | CSV       |  | modes actifs |       | Positions en mode trading            |
+ +-----------+  +--------------+       +---------------------------------------+
+```
+
 | Module | Responsabilité |
 |---|---|
 | `main.py` | Configuration, boucle de collecte et arrêt propre |
 | `connectors/` | API REST, formatage des symboles, limitation des requêtes et nouvelles tentatives |
+| `connectors/bitmart.py` | Carnets publics des jetons de métaux sur BitMart |
 | `core/models.py` | Validation et normalisation des instantanés |
 | `engine/` | VWAP, glissement, recherche de circuits et taux de change implicite |
+| `engine/metals.py` | Liste des marchés de métaux et ratios par once troy |
 | `execution/` | Contrôles de risque, simulation, signatures et exécution d’ordres |
 | `storage/` | Écritures SQLite, statistiques et exports CSV par session |
 | `cli/` | Tableau des écarts, état des plateformes, positions et résultats |
@@ -102,6 +142,35 @@ deux carnets ne représente pas une paire directement négociable.
 Une boucle `asyncio` et une session HTTP partagée servent les connecteurs et les requêtes signées. À chaque passage, la collecte se fait en parallèle pour chaque couple plateforme et paire. Les demandes sont soumises à une limite par plateforme et les échecs admissibles entraînent de nouvelles tentatives à délai exponentiel aléatoire. Un carnet indisponible est ignoré pour le passage en cours.
 
 Le moteur élimine les instantanés trop anciens, puis calcule les écarts. Les opportunités et rapports d’exécution sont mis en file d’attente et écrits par lots dans SQLite en mode WAL. Le tableau de bord s’actualise à chaque passage.
+
+### Déroulement d’un cycle
+
+1. `main.py` partage une session HTTP entre les connecteurs. Chaque requête
+   respecte la limite de débit de sa plateforme. Les erreurs de transport
+   déclenchent des tentatives espacées par un délai exponentiel aléatoire.
+2. Les connecteurs convertissent les réponses en instantanés triés. Le moteur
+   écarte les carnets trop anciens d’après leur heure de réception, actualise
+   le taux implicite et teste les circuits disponibles.
+3. Dans les modes de trading, les routes interplateformes admissibles passent
+   par le contrôle de risque. Les routes de métaux ajoutées par `--metals`
+   servent à la surveillance.
+4. Les opportunités et les rapports d’exécution alimentent les files SQLite.
+   Le tableau de bord affiche les résultats du cycle. À l’arrêt, le programme
+   ferme la session HTTP et peut exporter les résultats au format CSV.
+
+### Paramètres de configuration
+
+| Clé | Valeur fournie | Effet |
+|---|---|---|
+| `poll_interval` | `2.0` | Intervalle cible entre les collectes, en secondes |
+| `depth_levels` | `50` | Profondeur demandée par côté, selon les limites de l’API |
+| `max_snapshot_age_ms` | `5000` | Âge maximal après réception |
+| `spike_filter` | `20` relevés, `25` pb, `2` confirmations | Filtre des écarts atypiques |
+| `fx` | BTC, fenêtre de `5`, bande de `200` pb, décote de `25` pb | Conversion des devises de cotation |
+| `db_path` | `data/session.db` | Base SQLite des opportunités et des opérations |
+
+Les limites par plateforme et les réglages d’exécution figurent dans
+[config.yaml](config.yaml).
 
 ## Calcul des écarts
 
